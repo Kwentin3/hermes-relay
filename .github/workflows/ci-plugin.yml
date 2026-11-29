@@ -125,4 +125,5 @@ jobs:
             plugin/tests/test_desktop_tool_availability.py \
             plugin/tests/test_desktop_multidevice.py \
             plugin/tests/test_desktop_strict_id.py \
+            plugin/tests/test_shared_proxy_auth.py \
             plugin/tests/test_desktop_request_lifetime.py

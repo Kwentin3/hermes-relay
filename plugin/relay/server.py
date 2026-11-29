@@ -4238,13 +4238,6 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
         remote_ip, outer_proto = dashboard_ingress
         request["hermes_dashboard_outer_proto"] = outer_proto
 
-    # Rate-limit check
-    if server.rate_limiter.is_blocked(remote_ip):
-        logger.warning("WebSocket from blocked IP %s — rejecting", remote_ip)
-        raise web.HTTPTooManyRequests(
-            text="Too many failed authentication attempts. Try again later."
-        )
-
     ws = web.WebSocketResponse(heartbeat=30.0)
     await ws.prepare(request)
     logger.info("WebSocket connection from %s — waiting for auth", remote_ip)
@@ -4554,6 +4547,16 @@ async def _authenticate(
                 ws, "auth.ok", _build_auth_ok_payload(session, server, route_credential)
             )
             return session.token
+
+    # A shared reverse proxy can be blocked by another client's stale token.
+    # Existing high-entropy session/refresh credentials above still prove their
+    # owner. Keep pairing-code guesses and every invalid fallback rate-limited.
+    if server.rate_limiter.is_blocked(remote_ip):
+        logger.warning("Unauthenticated WebSocket from blocked IP %s — rejecting", remote_ip)
+        reason = "Too many failed authentication attempts. Try again later."
+        await _send_system(ws, "auth.fail", {"reason": reason})
+        await ws.close(code=aiohttp.WSCloseCode.POLICY_VIOLATION)
+        raise _AuthFailed("rate limited")
 
     # Try pairing code
     if pairing_code:
