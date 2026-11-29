@@ -728,7 +728,10 @@ restarts and repeated transient socket failures using bounded exponential
 backoff. Desktop-tool results are kept below the shared WebSocket message limit;
 oversized results return a bounded-output error rather than terminating the
 daemon. Terminal authentication or policy failures persist a stopped reason in
-the status file before the process exits.
+the status file before the process exits. Terminal credential or trust rejection
+uses exit code 78; other transport failures retain exit code 1. A systemd unit can
+set `RestartPreventExitStatus=78` to wait for credential repair and an explicit
+restart instead of repeatedly attempting the same rejected credentials.
 
 On Windows, keep the tray and normal daemon unelevated for routine operation.
 Use **Restart as Administrator...** only when a desktop action requires

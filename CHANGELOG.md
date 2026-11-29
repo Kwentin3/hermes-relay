@@ -30,6 +30,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Android keeps user-started Dashboard browser sign-in connected through its callback and session verification, then ends the foreground service. Callback pages identify the selected sign-in provider.
 - Android keeps quiet tools and provider waits alive, including turns submitted by another client, and recovers missing completion events from authoritative Gateway state without sending Stop.
 
+## [0.4.0-beta.10.kwentin.5] - 2026-11-29
+
+### Fixed
+
+- The headless daemon exits with code 78 after terminal credential or trust rejection, saves its stopped reason, and handles terminal events after reconnect. Other error exit codes and transient reconnect behavior are preserved.
+
 ## [0.4.0-beta.10.kwentin.2] - 2026-10-18
 
 ### Fixed

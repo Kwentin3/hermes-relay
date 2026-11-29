@@ -12,9 +12,9 @@
 //   - Inherits RelayTransport's reconnect state machine as-is. No custom
 //     retry loop here — the transport's exp-backoff-to-30s + auth-resolve
 //     semantics are already daemon-appropriate. Terminal auth failures
-//     (auth.fail) exit non-zero so the service manager restarts us fresh
-//     after the user re-pairs; the transient failure case is handled
-//     inside the transport.
+//     (auth.fail) exit 78 so a supervisor can wait for credential repair.
+//     Other terminal failures still exit 1; transient retries stay inside
+//     the transport.
 //   - `onChannel('desktop', ...)` listeners survive reconnects (the
 //     transport's channelListeners Map is persistent), so the router's
 //     attach only fires once at startup — no re-attach on every 'reconnected'.
@@ -92,6 +92,10 @@ const LIFECYCLE_LOCK_TIMEOUT_MS = 25_000
 const INSTANCE_LOCK_TIMEOUT_MS = 2_000
 const LOCK_POLL_MS = 50
 const INCOMPLETE_LOCK_GRACE_MS = 1_000
+
+function daemonTransportExitCode(relay: RelayTransport): 1 | 78 {
+  return relay.hasTerminalAuthFailure() ? 78 : 1
+}
 
 interface ProcessLockOwner {
   pid: number
@@ -1079,7 +1083,7 @@ export async function daemonCommand(args: ParsedArgs): Promise<number> {
     updateStatus({ state: 'connected', last_event: 'reconnected', reconnect_attempt: null, retry_at: null, last_error: null })
     void appendAudit({ ts: Date.now(), kind: 'connection.state', tool: 'daemon.reconnected', category: 'system', ok: true, host_url: configuredUrl, summary: 'Relay tunnel restored' })
   })
-  relay.on('exit', (code: unknown, reason: unknown) => {
+  const onTransportExit = (code: unknown, reason: unknown) => {
     // Transport gave up (auth.fail, reconnect gate returned false, or
     // reconnect attempts exhausted). Daemon exits non-zero so the
     // service manager decides whether to restart.
@@ -1097,23 +1101,25 @@ export async function daemonCommand(args: ParsedArgs): Promise<number> {
     const auditWrite = appendAudit({ ts: Date.now(), kind: 'connection.state', tool: 'daemon.disconnected', category: 'system', ok: false, host_url: configuredUrl, summary: 'Relay transport stopped', error: lastError })
     // Preserve the terminal state before exiting so the tray never renders a
     // stale connected heartbeat from a process that is already gone.
-    void Promise.allSettled([statusWrite, auditWrite]).finally(() => process.exit(1))
-  })
+    void Promise.allSettled([statusWrite, auditWrite]).finally(() => process.exit(daemonTransportExitCode(relay)))
+  }
+  relay.on('exit', onTransportExit)
 
   relay.start()
 
   const outcome = await relay.whenAuthResolved()
   if (!outcome.ok) {
     log.error({ event: 'auth_failed', reason: outcome.reason })
-    updateStatus({ state: 'stopped', last_event: 'auth_failed', last_error: outcome.reason, reconnect_attempt: null, retry_at: null })
-    void appendAudit({ ts: Date.now(), kind: 'connection.state', tool: 'daemon.auth_failed', category: 'system', ok: false, host_url: configuredUrl, summary: 'Relay authentication failed', error: outcome.reason })
+    const statusWrite = updateStatus({ state: 'stopped', last_event: 'auth_failed', last_error: outcome.reason, reconnect_attempt: null, retry_at: null })
+    const auditWrite = appendAudit({ ts: Date.now(), kind: 'connection.state', tool: 'daemon.auth_failed', category: 'system', ok: false, host_url: configuredUrl, summary: 'Relay authentication failed', error: outcome.reason })
     try {
       relay.kill()
     } catch {
       /* ignore */
     }
+    await Promise.allSettled([statusWrite, auditWrite])
     await instanceLock.release()
-    return 1
+    return daemonTransportExitCode(relay)
   }
 
   log.info({
@@ -1264,6 +1270,9 @@ export async function daemonCommand(args: ParsedArgs): Promise<number> {
   // Graceful shutdown: detach router (stops heartbeats), kill transport
   // (closes the WSS), then let setupGracefulExit's failsafe exit us.
   const cleanup = async () => {
+    // The native signal owner selects 130/143; its relay.kill() is cleanup,
+    // not another terminal transport failure competing to exit with code 1.
+    relay.off('exit', onTransportExit)
     log.info({ event: 'shutdown' })
     clearInterval(statusHeartbeat)
     clearInterval(grantControlInterval)
@@ -1302,6 +1311,10 @@ export async function daemonCommand(args: ParsedArgs): Promise<number> {
   }
   setupGracefulExit({ cleanups: [cleanup] })
 
+  // RelayTransport buffers terminal events until its consumer is ready.
+  // All daemon lifecycle handlers are attached; deliver a reconnect auth failure too.
+  relay.drain()
+
   // Park forever — all work happens through event handlers and the router.
   // Resolve only when process.exit fires from 'exit' handler or a signal.
   return new Promise<number>(() => {
@@ -1317,6 +1330,7 @@ export default daemonCommand
 // Small utility function re-exported for tests that need to stub the logger.
 export type { LogFields }
 export {
+  daemonTransportExitCode as __daemonTransportExitCodeForTests,
   daemonStatusIsReady as __daemonStatusIsReadyForTests,
   buildDaemonChildArgs as __buildDaemonChildArgsForTests,
   buildElevationLaunchPlan as __buildElevationLaunchPlanForTests,

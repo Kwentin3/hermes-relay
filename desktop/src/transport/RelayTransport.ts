@@ -232,7 +232,7 @@ export class RelayTransport extends EventEmitter implements Transport {
   authMeta: AuthMeta = { grants: null, ttlExpiresAt: null, transportHint: null, routeCredential: null }
   private authSuccessObservers: Array<(token: string, serverVersion: string | null, meta: AuthMeta) => void> = []
   private authSettlers: Array<(r: AuthOutcome) => void> = []
-  private authFailReason: null | string = null
+  private authFailure: { kind: 'credentials' | 'certificate' | 'broker'; reason: string } | null = null
   private started = false
   private tornDown = false
   /** Listeners keyed by channel name. Lets the `shell` subcommand receive raw
@@ -285,6 +285,11 @@ export class RelayTransport extends EventEmitter implements Transport {
     return this.state
   }
 
+  /** A terminal credential/trust rejection, distinct from a retryable socket failure. */
+  hasTerminalAuthFailure(): boolean {
+    return this.authFailure?.kind === 'credentials' || this.authFailure?.kind === 'certificate'
+  }
+
   whenAuthResolved(): Promise<AuthOutcome> {
     if (this.authResolved && this.sessionToken) {
       return Promise.resolve({
@@ -295,7 +300,7 @@ export class RelayTransport extends EventEmitter implements Transport {
       })
     }
     if (this.tornDown) {
-      return Promise.resolve({ ok: false, reason: this.authFailReason ?? 'disconnected before auth' })
+      return Promise.resolve({ ok: false, reason: this.authFailure?.reason ?? 'disconnected before auth' })
     }
 
     return new Promise<AuthOutcome>(resolve => {
@@ -338,7 +343,7 @@ export class RelayTransport extends EventEmitter implements Transport {
     this.pendingExit = undefined
     this.authResolved = false
     this.tornDown = false
-    this.authFailReason = null
+    this.authFailure = null
     this.state = 'connecting'
     void this.connectOnce()
   }
@@ -370,7 +375,7 @@ export class RelayTransport extends EventEmitter implements Transport {
         this.bindSocket(ws)
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
-        this.authFailReason = msg; this.teardownSocket(-1, msg)
+        this.authFailure = { kind: 'broker', reason: msg }; this.teardownSocket(-1, msg)
       }
       return
     }
@@ -388,7 +393,7 @@ export class RelayTransport extends EventEmitter implements Transport {
         // A reviewed pin mismatch is terminal. A refused/timed-out TLS probe
         // during a Relay restart is transient and must continue the daemon's
         // reconnect backoff.
-        if (e instanceof CertificatePinMismatchError) this.authFailReason = msg
+        if (e instanceof CertificatePinMismatchError) this.authFailure = { kind: 'certificate', reason: msg }
         this.teardownSocket(-1, msg)
 
         return
@@ -803,7 +808,7 @@ export class RelayTransport extends EventEmitter implements Transport {
 
     if (type === 'auth.fail') {
       const reason = typeof payload.reason === 'string' ? payload.reason : 'auth failed'
-      this.authFailReason = reason
+      this.authFailure = { kind: 'credentials', reason }
       this.pushLog(`[auth] fail: ${reason}`)
       this.publish({ type: 'gateway.stderr', payload: { line: `[auth] ${reason}` } })
       // Auth failures are terminal — server rejected credentials, so
@@ -974,7 +979,7 @@ export class RelayTransport extends EventEmitter implements Transport {
     }
 
     if (!this.authResolved) {
-      this.settleAuth({ ok: false, reason: this.authFailReason ?? (reason || 'disconnected before auth') })
+      this.settleAuth({ ok: false, reason: this.authFailure?.reason ?? (reason || 'disconnected before auth') })
     }
 
     this.rejectPending(new Error(`relay disconnected: ${reason || 'unknown'}`))
@@ -1021,7 +1026,7 @@ export class RelayTransport extends EventEmitter implements Transport {
     const canReconnect =
       this.cfg.autoReconnect === true &&
       this.everAuthenticated && // only reconnect sessions that were once healthy
-      !this.authFailReason && // terminal auth failure blocks reconnect
+      !this.authFailure && // retain the native auth/broker reconnect gate
       (this.cfg.reconnectGate?.() ?? true) &&
       this.withinAttemptLimit()
 
