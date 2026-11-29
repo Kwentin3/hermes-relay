@@ -4,12 +4,13 @@
 
 ## Summary
 
-Headless desktop daemons keep their authenticated connection without starting an interactive remote TUI. Interactive commands retain their existing TUI behavior.
+Headless desktop daemons remain running during temporary disconnections and reconnect when Relay returns. They keep desktop channels available without starting an interactive remote TUI; interactive commands retain their existing TUI behavior.
 
 **Beta phase.** Assets remain unsigned. Standalone CLI binaries ship for Windows x64, Linux x64/arm64, and macOS x64/arm64; the management UI is Windows-only.
 
 ## Fixed
 
+- The daemon's existing status heartbeat keeps the process alive during reconnect backoff. Terminal authentication failures and signal cleanup retain their existing exit behavior.
 - Headless daemon authentication and reconnection no longer attach a remote TUI, avoiding disconnects when the agent home already belongs to a running Gateway.
 - CUA clicks, value changes, and element scrolling accept snapshot handles, including hexadecimal generations after the first nine snapshots. Legacy handles remain supported. (#680)
 - Activity correctly identifies CUA snapshots and system captures. Entries without backend or dispatch metadata no longer appear as compatibility input in the background. (#682)

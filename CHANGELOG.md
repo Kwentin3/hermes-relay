@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- The desktop daemon stays alive during reconnect backoff instead of exiting successfully when its WebSocket closes.
 - Headless desktop daemons no longer attach an interactive remote TUI after authentication or reconnection, preserving desktop channels when a Gateway owns the agent home.
 - Android avoids redundant conversation history in Gateway send/recovery responses and pauses automatic conversation reopening after a recorded out-of-memory crash, preserving saved conversations and drafts. (#700)
 - Android preserves native Dashboard sign-in during reverse-proxy access failures and retries refresh on a later request when the route is reachable again. (#711)

@@ -11,6 +11,7 @@ const fixture = fileURLToPath(new URL('./fixtures/daemonTerminalFixture.ts', imp
 for (const [scenario, expected] of [
   ['initial-auth-failure', 78],
   ['reconnect-auth-failure', 78],
+  ['reconnect-success', 143],
   ['socket-failure', 1],
   ['signal-int', 130],
   ['signal-term', 143],
@@ -23,9 +24,14 @@ for (const [scenario, expected] of [
     })
     assert.ifError(result.error)
     assert.equal(result.status, expected, result.stdout + result.stderr)
-    if (scenario === 'signal-int' || scenario === 'signal-term') {
+    if (scenario === 'signal-int' || scenario === 'signal-term' || scenario === 'reconnect-success') {
       assert.match(result.stderr, /"event":"shutdown"/)
       assert.doesNotMatch(result.stderr, /"event":"transport_exited"/)
+      if (scenario === 'reconnect-success') {
+        assert.match(result.stderr, /"event":"reconnecting"/)
+        assert.match(result.stderr, /"event":"reconnected"/)
+        assert.doesNotMatch(result.stderr, /"event":"auth_failed"/)
+      }
       await assert.rejects(fs.stat(path.join(home, '.hermes', 'daemon-status.json')), { code: 'ENOENT' })
       return
     }

@@ -3,9 +3,8 @@ import { syncBuiltinESMExports } from 'node:module'
 
 const [scenario, fixtureHome] = process.argv.slice(2)
 if (!scenario || !fixtureHome) throw new Error('scenario and disposable home required')
-// The synthetic socket has no native handle; retain this bounded fixture while
-// RelayTransport's unref'ed reconnect timer runs. Real network liveness is separate.
-const deadline = setTimeout(() => process.exit(124), 10_000)
+// The parent owns the deadline. This child must stay alive through reconnect
+// using the daemon's own handles, even when the synthetic socket has none.
 // Only this disposable child sees the fixture home; never consult a saved pairing.
 os.homedir = () => fixtureHome
 syncBuiltinESMExports()
@@ -33,11 +32,11 @@ class FakeWebSocket {
     queueMicrotask(() => {
       if (scenario === 'socket-failure') {
         this.drop(-1, 'session expired')
-      } else if (scenario === 'initial-auth-failure' || this.connection > 1) {
+      } else if (scenario === 'initial-auth-failure' || (this.connection > 1 && scenario !== 'reconnect-success')) {
         this.message('auth.fail', { reason: 'session expired' })
       } else {
         this.message('auth.ok', { session_token: 'fixture-token' })
-        if (scenario === 'signal-int' || scenario === 'signal-term') {
+        if (scenario === 'signal-int' || scenario === 'signal-term' || (scenario === 'reconnect-success' && this.connection > 1)) {
           const signal = scenario === 'signal-int' ? 'SIGINT' : 'SIGTERM'
           const deliverWhenReady = () => {
             if (process.listenerCount(signal) > initialSignalListeners[signal]) process.emit(signal)
@@ -65,7 +64,6 @@ class FakeWebSocket {
 
 Object.defineProperty(globalThis, 'WebSocket', { value: FakeWebSocket, configurable: true })
 const { main } = await import('../../src/cli.js')
-const code = await main([process.execPath, 'hermes-relay', 'daemon', '--remote',
+main([process.execPath, 'hermes-relay', 'daemon', '--remote',
   'ws://127.0.0.1:8767', '--token', 'fixture-token', '--no-voice', '--log-json'])
-clearTimeout(deadline)
-process.exit(code)
+  .then(code => process.exit(code))

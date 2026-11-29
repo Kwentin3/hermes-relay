@@ -1223,8 +1223,8 @@ export async function daemonCommand(args: ParsedArgs): Promise<number> {
   // Keep the status file's updated_at fresh so `--status` can distinguish a
   // live daemon from a crashed one whose file lingers (belt-and-suspenders
   // with the pid liveness check).
+  // The daemon must stay alive while its WebSocket is in reconnect backoff.
   const statusHeartbeat = setInterval(() => updateStatus({}), STATUS_HEARTBEAT_MS)
-  statusHeartbeat.unref?.()
 
   // ── Voice server ──────────────────────────────────────────────────
   // Hosts the same loopback HTTP voice surface that `voice mode` starts
