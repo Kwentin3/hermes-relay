@@ -92,6 +92,7 @@ const LIFECYCLE_LOCK_TIMEOUT_MS = 25_000
 const INSTANCE_LOCK_TIMEOUT_MS = 2_000
 const LOCK_POLL_MS = 50
 const INCOMPLETE_LOCK_GRACE_MS = 1_000
+const DAEMON_TRANSPORT_OPTIONS = { attachTui: false } as const
 
 function daemonTransportExitCode(relay: RelayTransport): 1 | 78 {
   return relay.hasTerminalAuthFailure() ? 78 : 1
@@ -1052,6 +1053,7 @@ export async function daemonCommand(args: ParsedArgs): Promise<number> {
   void updateStatus({})
 
   const relay = new RelayTransport({
+    ...DAEMON_TRANSPORT_OPTIONS,
     url,
     sessionToken: token,
     sessionHeader: useSessionHeader,
@@ -1330,6 +1332,7 @@ export default daemonCommand
 // Small utility function re-exported for tests that need to stub the logger.
 export type { LogFields }
 export {
+  DAEMON_TRANSPORT_OPTIONS as __daemonTransportOptionsForTests,
   daemonTransportExitCode as __daemonTransportExitCodeForTests,
   daemonStatusIsReady as __daemonStatusIsReadyForTests,
   buildDaemonChildArgs as __buildDaemonChildArgsForTests,

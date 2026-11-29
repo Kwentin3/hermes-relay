@@ -164,6 +164,9 @@ export interface RelayTransportConfig {
   ttlSeconds?: number
   /** Test hook. */
   wsFactory?: WSFactory
+  /** Interactive callers attach the remote TUI. Headless daemons only need
+   * the authenticated desktop channels and must not spawn a second agent owner. */
+  attachTui?: boolean
   /** Auto-reconnect on WSS close. Opt in for long-running commands; one-shot
    * commands (pair, tools list) remain terminal by default. */
   autoReconnect?: boolean
@@ -762,10 +765,12 @@ export class RelayTransport extends EventEmitter implements Transport {
         }
       }
 
-      this.sendEnvelope('tui', 'tui.attach', {
-        cols: process.stdout.columns ?? 80,
-        rows: process.stdout.rows ?? 24
-      })
+      if (this.cfg.attachTui !== false) {
+        this.sendEnvelope('tui', 'tui.attach', {
+          cols: process.stdout.columns ?? 80,
+          rows: process.stdout.rows ?? 24
+        })
+      }
 
       // Fire-and-forget: advertise the local workspace to the relay so
       // downstream tooling (agent prompt-hook, session stickiness) can

@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { __daemonTransportExitCodeForTests as daemonTransportExitCode } from '../src/commands/daemon.js'
+import {
+  __daemonTransportExitCodeForTests as daemonTransportExitCode,
+  __daemonTransportOptionsForTests as daemonTransportOptions
+} from '../src/commands/daemon.js'
 import { RelayTransport } from '../src/transport/RelayTransport.js'
 
 type Event = { data: string } | { code: number; reason: string } | undefined
 
 class FakeWebSocket {
   readyState = 0
+  sent: string[] = []
   private listeners = new Map<string, Array<(event: Event) => void>>()
 
   addEventListener(type: string, listener: (event: Event) => void): void {
@@ -16,7 +20,7 @@ class FakeWebSocket {
     this.listeners.set(type, listeners)
   }
 
-  send(_data: string): void {}
+  send(data: string): void { this.sent.push(data) }
   close(): void { this.readyState = 3 }
   open(): void { this.readyState = 1; this.emit('open', undefined) }
   auth(type: 'auth.ok' | 'auth.fail', reason = 'session expired'): void {
@@ -29,11 +33,44 @@ class FakeWebSocket {
   }
 }
 
-function fixture(reconnectGate?: () => boolean) {
+function fixture(reconnectGate?: () => boolean, options: { attachTui?: boolean } = daemonTransportOptions) {
   const socket = new FakeWebSocket()
+  let opened = false
+  let resolveNext!: (socket: FakeWebSocket) => void
+  const nextSocket = new Promise<FakeWebSocket>(resolve => { resolveNext = resolve })
   const relay = new RelayTransport({ url: 'ws://relay.example.test:8767', sessionToken: 'fixture-token',
-    autoReconnect: true, emitWorkspaceEnvelope: false, reconnectGate, wsFactory: () => socket })
-  return { socket, relay }
+    ...options, autoReconnect: true, emitWorkspaceEnvelope: false, reconnectGate, wsFactory: () => {
+      if (!opened) { opened = true; return socket }
+      const next = new FakeWebSocket(); resolveNext(next); return next
+    } })
+  return { socket, relay, nextSocket }
+}
+
+for (const [name, options, attaches] of [
+  ['interactive default', {}, true],
+  ['native daemon', daemonTransportOptions, false]
+] as const) {
+  test(`${name} preserves its TUI policy across auth/re-auth and desktop status`, { timeout: 5_000 }, async t => {
+    const { socket, relay, nextSocket } = fixture(undefined, options)
+    t.after(() => relay.kill())
+    const check = (ws: FakeWebSocket) => {
+      const frames = ws.sent.map(raw => JSON.parse(raw) as { channel: string; type: string })
+      assert.equal(frames.some(frame => frame.type === 'tui.attach'), attaches)
+      relay.sendChannel('desktop', 'desktop.status', { advertised_tools: [] })
+      assert.equal(JSON.parse(ws.sent.at(-1)!).type, 'desktop.status')
+    }
+    relay.start(); socket.open(); socket.auth('auth.ok')
+    assert.equal((await relay.whenAuthResolved()).ok, true)
+    check(socket)
+    socket.drop(1006, 'synthetic server restart')
+    const replacement = await Promise.race([nextSocket, new Promise<never>((_, reject) => {
+      const deadline = setTimeout(() => reject(new Error('reconnect deadline')), 3_000)
+      t.after(() => clearTimeout(deadline))
+    })])
+    replacement.open(); replacement.auth('auth.ok')
+    assert.equal(relay.getState(), 'connected')
+    check(replacement)
+  })
 }
 
 test('daemon reserves exit 78 for the transport native terminal auth state', async t => {
